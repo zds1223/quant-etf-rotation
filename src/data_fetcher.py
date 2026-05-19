@@ -47,6 +47,7 @@ class DataFetcher:
             end_date=self.end_date,
             fields="cal_date,is_open",
         )
+        df["is_open"] = pd.to_numeric(df["is_open"], errors="coerce").fillna(0).astype(int)
         trade_days = df[df["is_open"] == 1]["cal_date"].sort_values().tolist()
         print(f"[DataFetcher] 交易日历加载完成: 共 {len(trade_days)} 个交易日")
         return trade_days
@@ -59,6 +60,7 @@ class DataFetcher:
             end_date=ext_end_date,
             fields="cal_date,is_open",
         )
+        df["is_open"] = pd.to_numeric(df["is_open"], errors="coerce").fillna(0).astype(int)
         return df[df["is_open"] == 1]["cal_date"].sort_values().tolist()
 
     # ------------------------------------------------------------------
@@ -74,8 +76,8 @@ class DataFetcher:
                 trade_date=trade_date,
                 limit_type=limit_type,
                 fields="ts_code,trade_date,name,close,pct_chg,"
-                       "amp,fc_ratio,fl_ratio,fd_amount,"
-                       "first_time,last_time,open_times,up_stat,limit_times",
+                       "fd_amount,first_time,last_time,open_times,"
+                       "up_stat,limit_times,industry,float_mv,limit,amount",
             )
             time.sleep(0.15)  # 普通接口限速
             return df if df is not None else pd.DataFrame()
@@ -176,10 +178,21 @@ class DataFetcher:
         if limit_df.empty:
             return pd.DataFrame()
 
-        # 3. 剔除一字板：涨幅 >= 9.5% 且振幅 <= 1.0%
-        #    amp 在 Tushare 中是百分比（如 9.5 表示 9.5%）
-        if "amp" in limit_df.columns:
-            yizi_mask = (limit_df["pct_chg"].abs() >= 9.5) & (limit_df["amp"] <= 1.0)
+        # 3. 剔除一字板：涨幅 >= 9.5% 且 open_times == 0
+        #    一字板特征：全天封死不开板，无有效换手
+        if "pct_chg" in limit_df.columns and "open_times" in limit_df.columns:
+            limit_df["pct_chg"] = pd.to_numeric(limit_df["pct_chg"], errors="coerce").fillna(0)
+            limit_df["open_times"] = pd.to_numeric(limit_df["open_times"], errors="coerce").fillna(0)
+            yizi_mask = (limit_df["pct_chg"].abs() >= 9.5) & (limit_df["open_times"] == 0)
+            # 一字板通常 first_time 非常早（09:25 或 09:30）
+            if "first_time" in limit_df.columns:
+                ft = limit_df["first_time"].astype(str).str.strip()
+                # 兼容纯数字(92500/93000)和冒号(09:25/09:30)两种格式
+                early_seal = (
+                    ft.str.startswith("09:2") | ft.str.startswith("09:30") |
+                    ft.str.startswith("92") | ft.str.startswith("93")
+                )
+                yizi_mask = yizi_mask & early_seal
             limit_df = limit_df[~yizi_mask].copy()
 
         if limit_df.empty:
@@ -195,7 +208,11 @@ class DataFetcher:
             how="left",
         )
 
-        # 5. 绝对底线过滤
+        # 5. 绝对底线过滤（确保数值类型）
+        for col in ["turnover_rate_f", "circ_mv"]:
+            merged[col] = pd.to_numeric(merged[col], errors="coerce")
+        merged = merged.dropna(subset=["turnover_rate_f", "circ_mv"])
+
         f = self.filters
         mask = (
             (merged["turnover_rate_f"] >= f["turnover_rate_min"])

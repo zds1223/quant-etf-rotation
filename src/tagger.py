@@ -39,17 +39,31 @@ class Tagger:
         weak_cutoff = self.board_cfg["weak_last_time_cutoff"]
         weak_min_opens = self.board_cfg["weak_min_open_times"]
 
+        def _normalize_time(raw):
+            """将时间统一为 HH:MM:SS 格式
+            处理: '95624' -> '09:56:24', '103000' -> '10:30:00', '14:30:00' -> '14:30:00'
+            """
+            s = str(raw).strip()
+            if not s or s == "nan":
+                return ""
+            # 已经是 HH:MM:SS 格式
+            if ":" in s:
+                return s
+            # 纯数字格式：补齐6位再切分
+            s = s.zfill(6)
+            return f"{s[0:2]}:{s[2:4]}:{s[4:6]}"
+
         def _classify(row):
-            first_t = str(row.get("first_time", "")).strip()
-            last_t = str(row.get("last_time", "")).strip()
+            first_t = _normalize_time(row.get("first_time", ""))
+            last_t = _normalize_time(row.get("last_time", ""))
             open_t = row.get("open_times", 0)
 
             # 容错：空值直接归 Normal
-            if not first_t or not last_t or first_t == "nan" or last_t == "nan":
+            if not first_t or not last_t:
                 return "Normal"
 
             try:
-                open_t = int(open_t)
+                open_t = int(float(open_t))
             except (ValueError, TypeError):
                 open_t = 0
 

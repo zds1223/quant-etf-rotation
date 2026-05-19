@@ -18,7 +18,7 @@ import yaml
 
 from src.data_fetcher import DataFetcher
 from src.tagger import Tagger
-from src.tick_analyzer import TickAnalyzer
+from src.tick_analyzer import AuctionAnalyzer
 from src.reporter import Reporter
 
 
@@ -32,7 +32,7 @@ def main():
     # ── 初始化模块 ──
     fetcher = DataFetcher(config_path)
     tagger = Tagger(config_path)
-    tick_analyzer = TickAnalyzer(fetcher, config_path)
+    auction_analyzer = AuctionAnalyzer(fetcher, config_path)
     reporter = Reporter(config_path)
 
     # ── Step 1: 交易日历 ──
@@ -106,7 +106,7 @@ def main():
 
             # ── Step 4: Tick 竞价因子 ──
             daily_t = fetcher.get_daily(t_date)
-            enriched = tick_analyzer.extract_auction_factors(
+            enriched = auction_analyzer.extract_auction_factors(
                 pool, t_date, t1_date, daily_t
             )
 
@@ -127,7 +127,7 @@ def main():
                 all_results.append(enriched)
                 valid = len(enriched)
                 promoted = enriched["Promoted"].sum()
-                print(f"  ✓ 有效样本: {valid} | 晋级: {int(promoted)}")
+                print(f"  [OK] 有效样本: {valid} | 晋级: {int(promoted)}")
 
         except Exception as e:
             print(f"  [ERROR] {t_date} 处理异常: {e}")
