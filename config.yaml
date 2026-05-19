@@ -4,7 +4,7 @@
 
 # Tushare Pro API 配置
 system_api:
-  tushare_token: "bc0c50985f1474f07ef3db2a36a6da5109cda5eac0c8b00cbc9cfb21935d"
+  tushare_token: "133472637b6f4f6d40946c5b7a97aecd389569f9e3dd54745ab32e2f"
   # 如果你有官方 Tushare Token（10000积分），填在这里用于分钟线接口
   # jiaoch.site 代理不支持 stk_mins / pro_bar(1min)，需官方 token
   tushare_official_token: ""
