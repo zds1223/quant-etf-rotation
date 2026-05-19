@@ -1,0 +1,50 @@
+# =========================================================================
+# 【A股低位首板 1进2 全景竞价多轨决杀】- 因子探索性分析 (EDA)
+# =========================================================================
+
+# Tushare Pro API 配置
+system_api:
+  tushare_token: "bc0c50985f1474f07ef3db2a36a6da5109cda5eac0c8b00cbc9cfb21935d"
+  tushare_rate_limit: 400        # 防封禁：400次/分钟
+
+# 研究区间
+research:
+  start_date: "20240101"
+  end_date: "20240430"
+
+# 过滤参数
+filters:
+  turnover_rate_min: 5.0         # 自由流通换手率下限 (%)
+  turnover_rate_max: 20.0        # 自由流通换手率上限 (%)
+  circ_mv_min: 200000            # 流通市值下限 (万元) = 20亿
+  circ_mv_max: 4000000           # 流通市值上限 (万元) = 400亿
+
+# 形态打标参数
+board_type:
+  strong_first_time_cutoff: "10:30:00"    # 强板最晚首封时间
+  strong_max_open_times: 0                # 强板最大炸板次数
+  weak_last_time_cutoff: "14:30:00"       # 弱板最早末封时间
+  weak_min_open_times: 1                  # 弱板最少炸板次数
+
+# 市值打标参数
+cap_type:
+  small_cap_min: 200000          # 小盘下限 (万元) = 20亿
+  small_cap_max: 1000000         # 小盘上限 (万元) = 100亿
+  large_cap_min: 1000000         # 大盘下限 (万元) = 100亿
+  large_cap_max: 4000000         # 大盘上限 (万元) = 400亿
+
+# 竞价因子参数
+auction:
+  tick_time_start: "09:25:00"    # Tick 起始时间
+  tick_time_end: "09:25:05"      # Tick 截止时间
+  tick_sleep_seconds: 0.4        # 限速休眠(秒)
+
+# Auction_Ratio 分箱区间
+auction_bins:
+  edges: [0, 0.03, 0.06, 0.12, 999]
+  labels: ["<3%", "3%-6%", "6%-12%", ">12%"]
+
+# 输出配置
+output:
+  data_dir: "data"
+  report_dir: "output"
