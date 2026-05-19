@@ -1,17 +1,19 @@
 """
-竞价因子模块 (AuctionAnalyzer)
-============================
-职责：
-  由于 jiaoch.site 代理不支持 stk_tick/stk_mins 高频接口，
-  本模块改为使用 T+1 日 daily 行情 + daily_basic 来近似计算竞价因子：
+竞价因子模块 (AuctionAnalyzer) — V2: 1-Min Bar 优先 + Daily 回退
+====================================================================
+策略：
+  1. 优先调用 ts.pro_bar(freq='1min') 获取 T+1 首根分钟 K 线
+     - open → T1_open_price (竞价开盘价)
+     - vol  → T1_auction_vol (竞价+首分钟成交量)
+  2. 若分钟线不可用(权限/限频/停牌)，回退到 T+1 daily 数据
+     - open → T1_open_price
+     - vol  → 不用于 Auction_Ratio (标记为 NaN)
+  3. 剔除 Premium <= 0 和一字涨停(Premium >= 9.9%)的无法操作样本
 
-  - Premium (竞价溢价率) = (T1_open - T_close) / T_close
-  - Volume_Ratio (量比) = T+1 日的 volume_ratio 字段 (来自 daily_basic)
-  - Overnight_Vol_Ratio = T1_vol / T_vol (次日放量比)
-
-  注意：真实 Auction_Ratio (竞价撮合量/前日总量) 需要 Tick 数据，
-  此处用 Volume_Ratio 和 Overnight_Vol_Ratio 作为替代因子，
-  分析逻辑不变 — 分箱后做交叉统计。
+因子定义：
+  - Premium = (T1_open - T_close) / T_close
+  - Auction_Ratio = T1_first_bar_vol / T_vol
+    (首根1分钟bar的量 / T日全天量，典型值 3%~15%)
 """
 
 import numpy as np
@@ -21,31 +23,34 @@ import time
 
 
 class AuctionAnalyzer:
-    """基于 Daily 数据的竞价因子近似提取器"""
+    """1-Min Bar 竞价因子提取器"""
 
     def __init__(self, data_fetcher, config_path="config.yaml"):
         self.fetcher = data_fetcher
         with open(config_path, "r", encoding="utf-8") as f:
             self.cfg = yaml.safe_load(f)
+        self.fallback = self.cfg["auction"].get("fallback_to_daily", True)
+        self._min_bar_available = None  # None=未测试, True/False=已确认
 
     def extract_auction_factors(self, pool_df, t_date, t1_date, daily_t_df):
         """
-        对备选池中每只股票提取因子
+        对备选池中每只股票提取竞价因子
 
         Args:
-            pool_df: 已打标的备选池 (含 ts_code, Board_Type, Cap_Type 等)
+            pool_df: 已打标的备选池 (含 ts_code, Board_Type, Cap_Type)
             t_date: T 日 (YYYYMMDD)
             t1_date: T+1 日 (YYYYMMDD)
             daily_t_df: T 日的全市场 daily 行情
 
         Returns:
             增强后的 DataFrame，新增列：
-              T_vol, T_close, T1_open, T1_vol, Premium, Overnight_Vol_Ratio, Volume_Ratio
+              T_vol, T_close, T1_open_price, T1_auction_vol,
+              Premium, Auction_Ratio, Data_Source
         """
         if pool_df.empty:
             return pool_df
 
-        # ── T 日数据 ──
+        # ── 合并 T 日数据 (close, vol) ──
         if daily_t_df.empty:
             print(f"    [WARN] T日 daily 为空，跳过 {t_date}")
             return pd.DataFrame()
@@ -56,58 +61,132 @@ class AuctionAnalyzer:
             daily_sub[col] = pd.to_numeric(daily_sub[col], errors="coerce")
         merged = pool_df.merge(daily_sub, on="ts_code", how="left")
 
-        # ── T+1 日 daily 数据 ──
+        # ── 获取 T+1 daily (用于 open 价格回退) ──
         daily_t1 = self.fetcher.get_daily(t1_date)
-        if daily_t1.empty:
-            print(f"    [WARN] T+1日 daily 为空，跳过 {t1_date}")
+        t1_daily_map = {}
+        if not daily_t1.empty:
+            for _, row in daily_t1.iterrows():
+                code = row["ts_code"]
+                t1_daily_map[code] = {
+                    "open": pd.to_numeric(row.get("open", np.nan), errors="coerce"),
+                    "vol": pd.to_numeric(row.get("vol", np.nan), errors="coerce"),
+                }
+
+        # ── 逐只提取因子 ──
+        results = []
+        total = len(merged)
+        min_bar_ok = 0
+        min_bar_fail = 0
+        daily_fallback = 0
+
+        for i, (idx, row) in enumerate(merged.iterrows()):
+            ts_code = row["ts_code"]
+            t_vol = row.get("T_vol", np.nan)
+            t_close = row.get("T_close", np.nan)
+
+            # 跳过无效 T 日数据
+            if pd.isna(t_vol) or pd.isna(t_close) or t_close == 0 or t_vol == 0:
+                continue
+
+            r = row.copy()
+            r["T_vol"] = t_vol
+            r["T_close"] = t_close
+
+            # ── 尝试 1-Min Bar ──
+            t1_open = np.nan
+            t1_auction_vol = np.nan
+            data_source = "none"
+
+            if self._min_bar_available is not False:
+                bar = self.fetcher.get_first_min_bar(ts_code, t1_date)
+                if bar is not None:
+                    t1_open = bar["open"]
+                    t1_auction_vol = bar["vol"]
+                    data_source = "1min"
+                    min_bar_ok += 1
+                    if self._min_bar_available is None:
+                        self._min_bar_available = True
+                        print("    [INFO] 1-Min Bar 接口可用!")
+                else:
+                    min_bar_fail += 1
+                    # 连续失败 3 次则标记不可用，后续不再尝试
+                    if min_bar_fail >= 3 and min_bar_ok == 0:
+                        self._min_bar_available = False
+                        print("    [INFO] 1-Min Bar 不可用，切换到 Daily 回退模式")
+
+            # ── Daily 回退 (仅用于 open 价格) ──
+            if pd.isna(t1_open) and self.fallback:
+                t1_info = t1_daily_map.get(ts_code, {})
+                if t1_info:
+                    t1_open = t1_info.get("open", np.nan)
+                    # Daily 回退时 vol 是全天量，不能作为 Auction_Ratio
+                    # 标记来源为 daily，Auction_Ratio 设为 NaN
+                    data_source = "daily"
+                    daily_fallback += 1
+
+            if pd.isna(t1_open) or t1_open <= 0:
+                continue
+
+            # ── 计算因子 ──
+            premium = (t1_open - t_close) / t_close
+
+            if data_source == "1min" and not pd.isna(t1_auction_vol) and t1_auction_vol > 0:
+                auction_ratio = t1_auction_vol / t_vol
+            else:
+                auction_ratio = np.nan
+
+            r["T1_open_price"] = t1_open
+            r["T1_auction_vol"] = t1_auction_vol
+            r["Premium"] = premium
+            r["Auction_Ratio"] = auction_ratio
+            r["Data_Source"] = data_source
+            results.append(r)
+
+        if not results:
             return pd.DataFrame()
 
-        t1_sub = daily_t1[["ts_code", "open", "vol"]].copy()
-        t1_sub.columns = ["ts_code", "T1_open", "T1_vol"]
-        for col in ["T1_open", "T1_vol"]:
-            t1_sub[col] = pd.to_numeric(t1_sub[col], errors="coerce")
-        merged = merged.merge(t1_sub, on="ts_code", how="left")
+        result_df = pd.DataFrame(results)
 
-        # ── T+1 日 daily_basic (获取 volume_ratio 量比) ──
-        try:
-            t1_basic = self.fetcher.pro.daily_basic(
-                trade_date=t1_date,
-                fields="ts_code,trade_date,turnover_rate_f,volume_ratio",
-            )
-            time.sleep(0.1)
-            if t1_basic is not None and not t1_basic.empty:
-                vr_sub = t1_basic[["ts_code", "volume_ratio"]].copy()
-                vr_sub["volume_ratio"] = pd.to_numeric(vr_sub["volume_ratio"], errors="coerce")
-                merged = merged.merge(vr_sub, on="ts_code", how="left")
-            else:
-                merged["volume_ratio"] = np.nan
-        except Exception as e:
-            print(f"    [WARN] T+1 daily_basic 异常: {e}")
-            merged["volume_ratio"] = np.nan
+        # ── 智能量纲校准 ──
+        result_df = self._calibrate_vol_unit(result_df)
 
-        # ── 计算因子 ──
-        # Premium: 竞价溢价率
-        merged["Premium"] = (merged["T1_open"] - merged["T_close"]) / merged["T_close"]
-
-        # Overnight_Vol_Ratio: 次日放量比 (T+1全天量 / T日全天量)
-        merged["Overnight_Vol_Ratio"] = merged["T1_vol"] / merged["T_vol"]
-
-        # Volume_Ratio: 量比 (来自 daily_basic)
-        merged["Volume_Ratio"] = merged.get("volume_ratio", np.nan)
-
-        # ── 使用 Overnight_Vol_Ratio 作为主要分箱因子 ──
-        # 映射到 Auction_Ratio 列，统一后续 Reporter 处理
-        merged["Auction_Ratio"] = merged["Overnight_Vol_Ratio"]
-
-        # 清理无效行
-        valid = merged.dropna(subset=["Premium", "Auction_Ratio"])
-
-        # 进度日志
-        total = len(pool_df)
-        valid_count = len(valid)
-        print(f"    因子提取: {valid_count}/{total} 有效")
+        # ── 进度日志 ──
+        valid_count = len(result_df)
+        src_1min = (result_df["Data_Source"] == "1min").sum()
+        src_daily = (result_df["Data_Source"] == "daily").sum()
+        print(f"    因子提取: {valid_count}/{total} | "
+              f"1min={src_1min}, daily回退={src_daily}")
         if valid_count > 0:
-            print(f"    Premium 范围: [{valid['Premium'].min():+.2%}, {valid['Premium'].max():+.2%}]")
-            print(f"    OVR 范围: [{valid['Overnight_Vol_Ratio'].min():.2f}, {valid['Overnight_Vol_Ratio'].max():.2f}]")
+            prem_valid = result_df["Premium"].dropna()
+            if not prem_valid.empty:
+                print(f"    Premium: [{prem_valid.min():+.2%}, {prem_valid.max():+.2%}]")
+            ar_valid = result_df["Auction_Ratio"].dropna()
+            if not ar_valid.empty:
+                print(f"    Auction_Ratio: [{ar_valid.min():.4f}, {ar_valid.max():.4f}]")
 
-        return valid
+        return result_df
+
+    def _calibrate_vol_unit(self, df):
+        """
+        智能量纲校准:
+        pro_bar 1min 的 vol 通常与 daily 一致(手)，但极端情况下可能是股。
+        若 Auction_Ratio 中位数 > 1.0，说明单位是股，需除以 100。
+        """
+        if df.empty or "Auction_Ratio" not in df.columns:
+            return df
+
+        valid = df[df["Data_Source"] == "1min"]["Auction_Ratio"].dropna()
+        if valid.empty:
+            return df
+
+        median_ar = valid.median()
+        if median_ar > 1.0:
+            print(f"    [校准] Auction_Ratio 中位数={median_ar:.2f} > 1.0"
+                  f" -> 1min vol 单位为'股'，自动除以100转'手'")
+            mask = df["Data_Source"] == "1min"
+            df.loc[mask, "T1_auction_vol"] = df.loc[mask, "T1_auction_vol"] / 100.0
+            df.loc[mask, "Auction_Ratio"] = (
+                df.loc[mask, "T1_auction_vol"] / df.loc[mask, "T_vol"]
+            )
+
+        return df

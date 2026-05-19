@@ -37,14 +37,22 @@ class Reporter:
         return result_df
 
     def clean_and_bin(self, df):
-        """剔除 Premium<=0 脏数据 + Auction_Ratio 分箱"""
+        """剔除脏数据 + Auction_Ratio 分箱"""
         if df.empty:
             return df
-        # 剔除低开/平开
+        # 1. 剔除低开/平开 (Premium <= 0)
         df = df[df["Premium"] > 0].copy()
         if df.empty:
             return df
-        # 分箱
+        # 2. 剔除一字涨停开盘 (Premium >= 9.9%，实盘买不进去)
+        df = df[df["Premium"] < 0.099].copy()
+        if df.empty:
+            return df
+        # 3. 剔除无竞价量数据 (Daily 回退的没有 Auction_Ratio)
+        df = df.dropna(subset=["Auction_Ratio"])
+        if df.empty:
+            return df
+        # 4. 分箱
         df["AR_Bucket"] = pd.cut(
             df["Auction_Ratio"],
             bins=self.bin_edges,

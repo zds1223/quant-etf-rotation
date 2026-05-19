@@ -18,7 +18,7 @@ import os
 
 
 class DataFetcher:
-    """Tushare Pro 数据拉取器，自带限速与异常保护"""
+    """Tushare Pro 数据拉取器，支持双通道（代理+官方）"""
 
     def __init__(self, config_path: str = "config.yaml"):
         with open(config_path, "r", encoding="utf-8") as f:
@@ -30,9 +30,20 @@ class DataFetcher:
         self.pro._DataApi__token = token
         self.pro._DataApi__http_url = "http://jiaoch.site"
 
+        # ---- 官方 Tushare API (用于分钟线等高频接口) ----
+        official_token = self.cfg["system_api"].get("tushare_official_token", "")
+        if official_token:
+            self.pro_official = ts.pro_api(official_token)
+            print("[DataFetcher] 官方 Tushare API 已初始化 (用于分钟线)")
+        else:
+            # 无官方 token 时，尝试用代理调分钟线
+            self.pro_official = None
+            print("[DataFetcher] 无官方 Token，分钟线将尝试通过代理获取")
+
         self.start_date = self.cfg["research"]["start_date"]
         self.end_date = self.cfg["research"]["end_date"]
         self.filters = self.cfg["filters"]
+        self.min_bar_sleep = self.cfg["auction"].get("min_bar_sleep_seconds", 0.3)
 
         print(f"[DataFetcher] 初始化完成 | 区间 {self.start_date} ~ {self.end_date}")
 
@@ -222,3 +233,57 @@ class DataFetcher:
         )
         result = merged[mask].copy()
         return result
+
+    # ------------------------------------------------------------------
+    # 1分钟K线 (首根Bar)
+    # ------------------------------------------------------------------
+    def get_first_min_bar(self, ts_code: str, trade_date: str):
+        """
+        获取个股某日 1 分钟 K 线的第一根柱子 (含竞价量+首分钟连续竞价量)
+
+        使用 ts.pro_bar(freq='1min') 接口。
+        优先使用官方 Tushare API（若配置了官方 token），否则尝试代理。
+
+        Args:
+            ts_code: 股票代码 (如 '000595.SZ')
+            trade_date: 交易日 (YYYYMMDD)
+
+        Returns:
+            dict {'open': float, 'vol': float} 或 None
+            vol 单位与 daily 一致（手）
+        """
+        api = self.pro_official if self.pro_official else self.pro
+
+        try:
+            df = ts.pro_bar(
+                ts_code=ts_code,
+                freq='1min',
+                start_date=trade_date,
+                end_date=trade_date,
+                api=api,
+            )
+            time.sleep(self.min_bar_sleep)
+
+            if df is None or df.empty:
+                return None
+
+            # 按 trade_time 升序排序，取第一行 (09:30 或 09:31 的首根 bar)
+            df = df.sort_values("trade_time", ascending=True).reset_index(drop=True)
+            first = df.iloc[0]
+
+            open_price = float(first.get("open", 0))
+            vol = float(first.get("vol", 0))
+
+            if open_price <= 0:
+                return None
+
+            return {"open": open_price, "vol": vol}
+
+        except Exception as e:
+            err_msg = str(e)
+            # 静默处理限频和权限错误，避免刷屏
+            if "premium" not in err_msg.lower() and "authorized" not in err_msg.lower():
+                print(f"    [WARN] pro_bar 1min({ts_code}, {trade_date}): {err_msg[:80]}")
+            time.sleep(self.min_bar_sleep)
+            return None
+
