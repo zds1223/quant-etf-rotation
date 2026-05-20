@@ -42,10 +42,14 @@ cap_type:
   large_cap_min: 1000000         # 100亿
   large_cap_max: 4000000         # 400亿
 
-# --- Auction_Ratio 分箱 (首分钟量/T日全天量, 百分比) ---
+# --- Auction_Ratio 分箱 (V4: 首分钟bar含连续竞价量, 整体偏大) ---
 auction_bins:
-  edges: [0, 0.03, 0.06, 0.12, 999]
-  labels: ["<3%", "3%-6%", "6%-12%", ">12%"]
+  edges: [0, 0.04, 0.08, 0.15, 999]
+  labels: ["<4%", "4%-8%", "8%-15%", ">15%"]
+
+# --- 交易成本与胜利判定 ---
+trade:
+  win_threshold: 0.003      # Trade_Yield > 0.3% 才算 Win (覆盖手续费)
 
 # --- 输出 ---
 output:

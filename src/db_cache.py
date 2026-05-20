@@ -238,5 +238,38 @@ class DbCache:
             return dict(zip(cols, row))
         return None
 
+    # ------------------------------------------------------------------
+    # T+2 收盘价 (掘金日线)
+    # ------------------------------------------------------------------
+    def save_gm_t2_close(self, ts_code: str, t1_date: str,
+                         t2_date: str, t2_close: float):
+        self.conn.execute("""
+            CREATE TABLE IF NOT EXISTS gm_t2_close (
+                ts_code TEXT,
+                t1_date TEXT,
+                t2_date TEXT,
+                t2_close REAL,
+                PRIMARY KEY (ts_code, t1_date)
+            )
+        """)
+        self.conn.execute(
+            "INSERT OR REPLACE INTO gm_t2_close "
+            "(ts_code, t1_date, t2_date, t2_close) VALUES (?, ?, ?, ?)",
+            (ts_code, t1_date, t2_date, t2_close))
+        self.conn.commit()
+
+    def get_gm_t2_close(self, ts_code: str, t1_date: str):
+        try:
+            c = self.conn.cursor()
+            c.execute("SELECT t2_date, t2_close FROM gm_t2_close "
+                      "WHERE ts_code=? AND t1_date=?",
+                      (ts_code, t1_date))
+            row = c.fetchone()
+            if row:
+                return {"t2_date": row[0], "t2_close": row[1]}
+        except Exception:
+            pass
+        return None
+
     def close(self):
         self.conn.close()

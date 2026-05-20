@@ -237,6 +237,42 @@ class DataFetcher:
         return None
 
     # ==================================================================
+    # T+2 收盘价 (掘金日线: T+1日往后查15天, iloc[1]即为T+2)
+    # ==================================================================
+    def get_gm_t2_close(self, ts_code: str, t1_date: str) -> dict:
+        """获取 T+2 日收盘价 (优先读库)"""
+        cached = self.db.get_gm_t2_close(ts_code, t1_date)
+        if cached:
+            return cached
+
+        gm_sym = ts2gm(ts_code)
+        gm_dt = gm_date(t1_date)
+        # 往后推15天确保覆盖节假日
+        from datetime import datetime, timedelta
+        t1_dt = datetime.strptime(t1_date, "%Y%m%d")
+        end_dt = t1_dt + timedelta(days=15)
+        end_str = end_dt.strftime("%Y-%m-%d")
+
+        try:
+            df = self._gm_history(
+                symbol=gm_sym, frequency="1d",
+                start_time=gm_dt, end_time=end_str, df=True
+            )
+        except Exception as e:
+            return None
+
+        if df is not None and len(df) >= 2:
+            df = df.sort_values("eob").reset_index(drop=True)
+            t2_row = df.iloc[1]  # iloc[0]=T+1, iloc[1]=T+2
+            t2_close = float(t2_row["close"])
+            t2_eob = str(t2_row["eob"])
+            # 从eob提取日期
+            t2_date = t2_eob[:10].replace("-", "")
+            self.db.save_gm_t2_close(ts_code, t1_date, t2_date, t2_close)
+            return {"t2_date": t2_date, "t2_close": t2_close}
+        return None
+
+    # ==================================================================
     # 首板过滤 (逻辑不变)
     # ==================================================================
     def filter_first_board(self, limit_df, prev_limit_df, basic_df) -> pd.DataFrame:

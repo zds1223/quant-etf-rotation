@@ -1,15 +1,19 @@
 """
-【A股低位首板 1进2 全景竞价多轨决杀】— EDA 主控 V3
-==================================================
-数据源: Tushare(涨停) + 掘金量化(行情/竞价)
+【A股低位首板 1进2 — 09:31右侧确认战法】— EDA 主控 V4
+======================================================
+核心逻辑:
+  买入 = T+1日09:31首分钟bar close (右侧确认, 无未来函数)
+  卖出 = T+2日收盘价
+  收益 = (T2_Close - T1_Buy) / T1_Buy
+  Win  = 收益 > 0.3% (覆盖手续费)
+
+数据源: Tushare(涨停) + 掘金量化(行情/分钟线/T+2日线)
 缓存: SQLite 本地数据库
 """
 
 import pandas as pd
 import numpy as np
 import os
-import sys
-import time
 import yaml
 
 from src.data_fetcher import DataFetcher
@@ -19,10 +23,10 @@ from src.reporter import Reporter
 
 
 def main():
-    print("=" * 70)
-    print("  A股低位首板 1进2 全景竞价多轨决杀 — EDA V3")
-    print("  数据源: Tushare + 掘金量化 | 缓存: SQLite")
-    print("=" * 70)
+    print("=" * 75)
+    print("  A股低位首板 1进2 — 09:31右侧确认 T+2收盘结算 — EDA V4")
+    print("  买入=T+1首分钟close | 卖出=T+2收盘 | Win>0.3%")
+    print("=" * 75)
 
     # ── 初始化 ──
     fetcher = DataFetcher()
@@ -40,15 +44,16 @@ def main():
     total_pool = 0
     total_enriched = 0
 
-    for i, t_date in enumerate(calendar[:-1]):  # 最后一天无 T+1
+    # 最后2天无法算 T+2, 所以用 calendar[:-2]
+    for i, t_date in enumerate(calendar[:-2]):
         t1_date = fetcher.get_next_trade_date(t_date, calendar)
         if t1_date is None:
             continue
 
-        progress = f"[{i+1}/{len(calendar)-1}]"
+        progress = f"[{i+1}/{len(calendar)-2}]"
         print(f"\n{progress} T={t_date} -> T+1={t1_date}")
 
-        # 步骤1: 获取 T 日涨停清单
+        # 步骤1: T 日涨停清单
         limit_df = fetcher.get_limit_list(t_date)
         if limit_df.empty:
             print(f"  涨停清单为空, 跳过")
@@ -69,26 +74,22 @@ def main():
         pool = fetcher.filter_first_board(limit_df, prev_limit, basic_df)
 
         if pool.empty:
-            print(f"  首板池为空 (涨停{len(limit_df)}只, 过滤后0只)")
+            print(f"  首板池为空")
             continue
 
         # 步骤3: 形态打标
         pool = tagger.tag_all(pool)
         total_pool += len(pool)
+        bt = pool["Board_Type"].value_counts()
         print(f"  首板池: {len(pool)} 只 | "
-              f"Strong={len(pool[pool['Board_Type']=='Strong'])}, "
-              f"Normal={len(pool[pool['Board_Type']=='Normal'])}, "
-              f"Weak={len(pool[pool['Board_Type']=='Weak'])}")
+              f"S={bt.get('Strong',0)}, N={bt.get('Normal',0)}, "
+              f"W={bt.get('Weak',0)}")
 
-        # 步骤4: 掘金竞价因子提取
-        enriched = analyzer.extract_auction_factors(pool, t_date, t1_date)
+        # 步骤4: V4 因子提取 (含一字板过滤 + T+2结算)
+        enriched = analyzer.extract_factors_v4(pool, t_date, t1_date)
         if enriched.empty:
-            print(f"  因子提取失败, 跳过")
+            print(f"  因子提取后为空")
             continue
-
-        # 步骤5: T+1 晋级判定
-        t1_limit = fetcher.get_limit_list(t1_date)
-        enriched = reporter.judge_promotion(enriched, t1_limit)
 
         total_enriched += len(enriched)
         all_results.append(enriched)
@@ -99,40 +100,36 @@ def main():
         return
 
     all_data = pd.concat(all_results, ignore_index=True)
-    print(f"\n{'='*70}")
-    print(f"  数据汇总: 首板池 {total_pool} -> 有效因子 {total_enriched}")
-    print(f"{'='*70}")
+    print(f"\n{'='*75}")
+    print(f"  数据汇总: 首板池 {total_pool} -> V4有效 {total_enriched}")
+    print(f"{'='*75}")
 
     # 保存原始结果
     os.makedirs("data", exist_ok=True)
     os.makedirs("output", exist_ok=True)
-    all_data.to_csv("data/eda_v3_results.csv", index=False, encoding="utf-8-sig")
-    print(f"  原始数据已保存: data/eda_v3_results.csv")
+    all_data.to_csv("data/eda_v4_results.csv", index=False, encoding="utf-8-sig")
+    print(f"  原始数据已保存: data/eda_v4_results.csv")
 
-    # 步骤6: 分箱 + 报告
+    # 步骤5: 清洗 + 分箱
     cleaned = reporter.clean_and_bin(all_data)
     if cleaned.empty:
-        print("\n[WARN] 清洗后无有效样本 (可能全部被剔除)")
-        # 也输出未过滤的统计
-        print(f"\n  原始 Premium 分布:")
-        print(f"    > 0: {(all_data['Premium'] > 0).sum()}")
-        print(f"    >= 9.9%: {(all_data['Premium'] >= 0.099).sum()}")
-        ar = all_data["Auction_Ratio"].dropna()
-        print(f"    Auction_Ratio 非空: {len(ar)}")
+        print("\n[WARN] 清洗后无有效样本")
         return
 
-    print(f"  清洗后有效样本: {len(cleaned)}")
-
-    # 透视表输出
+    # 步骤6: V4 期望值矩阵 + 对账单
     p1, p2 = reporter.print_report(cleaned)
 
-    # 保存透视表
+    # 保存
     if p1 is not None:
-        p1.to_csv("output/pivot_small_cap.csv")
+        p1.to_csv("output/pivot_v4_small_cap.csv")
     if p2 is not None:
-        p2.to_csv("output/pivot_large_cap.csv")
+        p2.to_csv("output/pivot_v4_large_cap.csv")
+    cleaned.to_csv("data/eda_v4_cleaned.csv", index=False, encoding="utf-8-sig")
 
-    print(f"\n  输出文件: output/pivot_small_cap.csv, output/pivot_large_cap.csv")
+    print(f"\n  输出文件:")
+    print(f"    data/eda_v4_results.csv  (全量原始)")
+    print(f"    data/eda_v4_cleaned.csv  (清洗后)")
+    print(f"    output/pivot_v4_*.csv    (透视表)")
     print(f"  完成!")
 
 
