@@ -1,0 +1,48 @@
+gm.api imported OK
+Token set: 53a63b86e7...
+
+=== Test 1: Trading dates ===
+OK! Dates: ['2024-01-02', '2024-01-03', '2024-01-04', '2024-01-05', '2024-01-08', '2024-01-09', '2024-01-10']
+
+=== Test 2: Daily bars ===
+OK! Shape: (4, 12)
+Columns: ['symbol', 'frequency', 'open', 'high', 'low', 'close', 'volume', 'amount', 'pre_close', 'position', 'bob', 'eob']
+        symbol frequency  open  high   low  close    volume          amount  pre_close  position                       bob                       eob
+0  SHSE.600000        1d  6.63  6.65  6.60   6.60  22066700  1.46066304e+08       6.62         0 2024-01-02 00:00:00+08:00 2024-01-02 00:00:00+08:00
+1  SHSE.600000        1d  6.59  6.65  6.59   6.64  18203654  1.20639706e+08       6.60         0 2024-01-03 00:00:00+08:00 2024-01-03 00:00:00+08:00
+2  SHSE.600000        1d  6.64  6.67  6.55   6.62  28885978  1.90580610e+08       6.64         0 2024-01-04 00:00:00+08:00 2024-01-04 00:00:00+08:00
+3  SHSE.600000        1d  6.60  6.76  6.59   6.68  44421387  2.96976886e+08       6.62         0 2024-01-05 00:00:00+08:00 2024-01-05 00:00:00+08:00
+
+=== Test 3: 1-min bars ===
+FAIL: {"status": 2002, "message": "超出业务授权范围; [ERR_NO_DATA_PERMISSION] rpc error: code = PermissionDenied desc = [ERR_NO_DATA_PERMISSION] 只允许下载[股票]品种的除今天外, 最近 180 个自然日的历史行情Bar数据, 查询起始日期不早于 2025-11-21", "function": "history"}
+Traceback (most recent call last):
+  File "D:\pycharm\one-two\test_gm.py", line 44, in <module>
+    df = history(symbol='SHSE.600000', frequency='60s',
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\Administrator\AppData\Local\Programs\Python\Python312\Lib\site-packages\gm\api\query.py", line 607, in history
+    check_gm_status(status)
+  File "C:\Users\Administrator\AppData\Local\Programs\Python\Python312\Lib\site-packages\gm\api\_errors.py", line 31, in check_gm_status
+    raise GmError(status, message, function)
+gm.api._errors.GmError: {"status": 2002, "message": "超出业务授权范围; [ERR_NO_DATA_PERMISSION] rpc error: code = PermissionDenied desc = [ERR_NO_DATA_PERMISSION] 只允许下载[股票]品种的除今天外, 最近 180 个自然日的历史行情Bar数据, 查询起始日期不早于 2025-11-21", "function": "history"}
+
+=== Test 4: Tick data (auction) ===
+FAIL: {"status": 2002, "message": "超出业务授权范围; [ERR_NO_DATA_PERMISSION] rpc error: code = PermissionDenied desc = [ERR_NO_DATA_PERMISSION] 只允许下载[股票]品种的除今天外, 最近 5 个交易日的历史行情Tick数据, 查询起始日期不早于 2026-05-13", "function": "history"}
+Traceback (most recent call last):
+  File "D:\pycharm\one-two\test_gm.py", line 60, in <module>
+    df = history(symbol='SHSE.600000', frequency='tick',
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\Administrator\AppData\Local\Programs\Python\Python312\Lib\site-packages\gm\api\query.py", line 589, in history
+    check_gm_status(status)
+  File "C:\Users\Administrator\AppData\Local\Programs\Python\Python312\Lib\site-packages\gm\api\_errors.py", line 31, in check_gm_status
+    raise GmError(status, message, function)
+gm.api._errors.GmError: {"status": 2002, "message": "超出业务授权范围; [ERR_NO_DATA_PERMISSION] rpc error: code = PermissionDenied desc = [ERR_NO_DATA_PERMISSION] 只允许下载[股票]品种的除今天外, 最近 5 个交易日的历史行情Tick数据, 查询起始日期不早于 2026-05-13", "function": "history"}
+
+=== Test 5: get_open_call_auction ===
+FAIL: get_open_call_auction() got an unexpected keyword argument 'start_date'
+Traceback (most recent call last):
+  File "D:\pycharm\one-two\test_gm.py", line 76, in <module>
+    result = get_open_call_auction(symbols='SHSE.600000',
+            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+TypeError: get_open_call_auction() got an unexpected keyword argument 'start_date'
+
+=== DONE ===
