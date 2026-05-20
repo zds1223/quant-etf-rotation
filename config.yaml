@@ -2,51 +2,52 @@
 # 【A股低位首板 1进2 全景竞价多轨决杀】- 因子探索性分析 (EDA)
 # =========================================================================
 
-# Tushare Pro API 配置
-system_api:
-  tushare_token: "133472637b6f4f6d40946c5b7a97aecd389569f9e3dd54745ab32e2f"
-  # 如果你有官方 Tushare Token（10000积分），填在这里用于分钟线接口
-  # jiaoch.site 代理不支持 stk_mins / pro_bar(1min)，需官方 token
-  tushare_official_token: ""
-  tushare_rate_limit: 400        # 防封禁：400次/分钟
+# --- Tushare Pro API (用于涨停板清单、市值换手率) ---
+tushare:
+  token: "bc0c50985f1474f07ef3db2a36a6da5109cda5eac0c8b00cbc9cfb21935d"
+  proxy_url: "http://jiaoch.site"
+  rate_limit: 400
 
-# 研究区间
+# --- 掘金量化 GoldMiner (用于日线+1分钟K线竞价数据) ---
+goldminer:
+  token: "53a63b86e78d1001947b6f3bc89487fc01a7b998"
+
+# --- 本地 SQLite 数据库缓存 ---
+database:
+  path: "data/eda_cache.db"
+
+# --- 研究区间 (须在掘金180天窗口内) ---
 research:
-  start_date: "20240101"
-  end_date: "20240430"
+  start_date: "20251121"
+  end_date: "20260519"
 
-# 过滤参数
+# --- 过滤参数 ---
 filters:
   turnover_rate_min: 5.0         # 自由流通换手率下限 (%)
   turnover_rate_max: 20.0        # 自由流通换手率上限 (%)
   circ_mv_min: 200000            # 流通市值下限 (万元) = 20亿
   circ_mv_max: 4000000           # 流通市值上限 (万元) = 400亿
 
-# 形态打标参数
+# --- 形态打标参数 ---
 board_type:
-  strong_first_time_cutoff: "10:30:00"    # 强板最晚首封时间
-  strong_max_open_times: 0                # 强板最大炸板次数
-  weak_last_time_cutoff: "14:30:00"       # 弱板最早末封时间
-  weak_min_open_times: 1                  # 弱板最少炸板次数
+  strong_first_time_cutoff: "10:30:00"
+  strong_max_open_times: 0
+  weak_last_time_cutoff: "14:30:00"
+  weak_min_open_times: 1
 
-# 市值打标参数
+# --- 市值打标参数 ---
 cap_type:
-  small_cap_min: 200000          # 小盘下限 (万元) = 20亿
-  small_cap_max: 1000000         # 小盘上限 (万元) = 100亿
-  large_cap_min: 1000000         # 大盘下限 (万元) = 100亿
-  large_cap_max: 4000000         # 大盘上限 (万元) = 400亿
+  small_cap_min: 200000          # 20亿
+  small_cap_max: 1000000         # 100亿
+  large_cap_min: 1000000         # 100亿
+  large_cap_max: 4000000         # 400亿
 
-# 竞价因子参数 (1-Min Bar 方案)
-auction:
-  min_bar_sleep_seconds: 0.3     # 分钟线接口限速休眠(秒)
-  fallback_to_daily: true        # 分钟线不可用时是否回退到 daily 方案
-
-# Auction_Ratio 分箱区间 (首分钟量/T日全天量，百分比制)
+# --- Auction_Ratio 分箱 (首分钟量/T日全天量, 百分比) ---
 auction_bins:
   edges: [0, 0.03, 0.06, 0.12, 999]
   labels: ["<3%", "3%-6%", "6%-12%", ">12%"]
 
-# 输出配置
+# --- 输出 ---
 output:
   data_dir: "data"
   report_dir: "output"

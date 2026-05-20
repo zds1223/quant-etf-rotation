@@ -112,6 +112,9 @@ class Tagger:
             else:
                 return "Unknown"
 
+        if "circ_mv" not in df.columns:
+            df["Cap_Type"] = "Unknown"
+            return df
         df["Cap_Type"] = df["circ_mv"].apply(_classify)
         return df
 

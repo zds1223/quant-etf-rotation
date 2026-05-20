@@ -1,19 +1,15 @@
 """
-main.py — A股低位首板 1进2 全景竞价多轨决杀 (EDA 主入口)
-================================================================
-执行流程：
-  Step 1: 加载交易日历，遍历每个 T 日
-  Step 2: 提取涨停板 → 首板确认 → 基础过滤
-  Step 3: 双维度打标 (Board_Type + Cap_Type)
-  Step 4: 拉取 T+1 Tick → 计算 Premium & Auction_Ratio
-  Step 5: T+1 涨停晋级判定 → 分箱 → 透视表输出
+【A股低位首板 1进2 全景竞价多轨决杀】— EDA 主控 V3
+==================================================
+数据源: Tushare(涨停) + 掘金量化(行情/竞价)
+缓存: SQLite 本地数据库
 """
 
+import pandas as pd
+import numpy as np
 import os
 import sys
 import time
-import pandas as pd
-import numpy as np
 import yaml
 
 from src.data_fetcher import DataFetcher
@@ -23,149 +19,121 @@ from src.reporter import Reporter
 
 
 def main():
-    config_path = "config.yaml"
-
     print("=" * 70)
-    print("  A股低位首板 1进2 全景竞价多轨决杀 — EDA 因子探索")
+    print("  A股低位首板 1进2 全景竞价多轨决杀 — EDA V3")
+    print("  数据源: Tushare + 掘金量化 | 缓存: SQLite")
     print("=" * 70)
 
-    # ── 初始化模块 ──
-    fetcher = DataFetcher(config_path)
-    tagger = Tagger(config_path)
-    auction_analyzer = AuctionAnalyzer(fetcher, config_path)
-    reporter = Reporter(config_path)
+    # ── 初始化 ──
+    fetcher = DataFetcher()
+    tagger = Tagger()
+    analyzer = AuctionAnalyzer(fetcher)
+    reporter = Reporter()
 
-    # ── Step 1: 交易日历 ──
-    trade_days = fetcher.get_trade_calendar()
-    # 扩展日历（需要 T+1，所以多取一个月）
-    ext_days = fetcher.get_extended_trade_calendar("20240601")
+    # ── 交易日历 ──
+    calendar = fetcher.get_trade_calendar()
+    print(f"\n交易日: {len(calendar)} 天 "
+          f"({calendar[0]} ~ {calendar[-1]})")
 
-    # 构建 T → T+1 映射
-    day_to_next = {}
-    for i, d in enumerate(ext_days):
-        if i + 1 < len(ext_days):
-            day_to_next[d] = ext_days[i + 1]
-
-    # ── 主循环 ──
+    # ── 逐日处理 ──
     all_results = []
-    total_days = len(trade_days)
+    total_pool = 0
+    total_enriched = 0
 
-    # 缓存前一天的 limit_list
-    prev_limit_cache = {}
-
-    for day_idx, t_date in enumerate(trade_days):
-        t1_date = day_to_next.get(t_date)
-        if not t1_date:
-            print(f"\n[{day_idx+1}/{total_days}] {t_date} => 无 T+1 日，跳过")
+    for i, t_date in enumerate(calendar[:-1]):  # 最后一天无 T+1
+        t1_date = fetcher.get_next_trade_date(t_date, calendar)
+        if t1_date is None:
             continue
 
-        print(f"\n{'━'*60}")
-        print(f"  [{day_idx+1}/{total_days}] 处理 T={t_date} → T+1={t1_date}")
-        print(f"{'━'*60}")
+        progress = f"[{i+1}/{len(calendar)-1}]"
+        print(f"\n{progress} T={t_date} -> T+1={t1_date}")
 
+        # 步骤1: 获取 T 日涨停清单
+        limit_df = fetcher.get_limit_list(t_date)
+        if limit_df.empty:
+            print(f"  涨停清单为空, 跳过")
+            continue
+
+        # T-1 涨停 (排除非首板)
+        t_prev = None
         try:
-            # ── Step 2: 提取涨停板 ──
-            limit_df = fetcher.get_limit_list(t_date)
-            if limit_df.empty:
-                print(f"  {t_date} 无涨停数据")
-                prev_limit_cache[t_date] = pd.DataFrame()
-                continue
+            idx = calendar.index(t_date)
+            if idx > 0:
+                t_prev = calendar[idx - 1]
+        except ValueError:
+            pass
+        prev_limit = fetcher.get_limit_list(t_prev) if t_prev else pd.DataFrame()
 
-            # 获取 T-1 涨停（用于剔除连板）
-            prev_date = trade_days[day_idx - 1] if day_idx > 0 else None
-            if prev_date and prev_date in prev_limit_cache:
-                prev_limit = prev_limit_cache[prev_date]
-            elif prev_date:
-                prev_limit = fetcher.get_limit_list(prev_date)
-                prev_limit_cache[prev_date] = prev_limit
-            else:
-                prev_limit = pd.DataFrame()
+        # 步骤2: 过滤首板 + 合并基本面
+        basic_df = fetcher.get_daily_basic(t_date)
+        pool = fetcher.filter_first_board(limit_df, prev_limit, basic_df)
 
-            # 缓存当天
-            prev_limit_cache[t_date] = limit_df
-
-            # daily_basic
-            basic_df = fetcher.get_daily_basic(t_date)
-
-            # 首板确认 + 基础过滤
-            pool = fetcher.filter_first_board(limit_df, prev_limit, basic_df)
-
-            if pool.empty:
-                print(f"  过滤后无有效首板")
-                continue
-
-            print(f"  首板候选: {len(pool)} 只")
-
-            # ── Step 3: 双维度打标 ──
-            pool = tagger.tag_all(pool)
-
-            board_dist = pool["Board_Type"].value_counts().to_dict()
-            cap_dist = pool["Cap_Type"].value_counts().to_dict()
-            print(f"  Board分布: {board_dist}")
-            print(f"  Cap分布:   {cap_dist}")
-
-            # ── Step 4: Tick 竞价因子 ──
-            daily_t = fetcher.get_daily(t_date)
-            enriched = auction_analyzer.extract_auction_factors(
-                pool, t_date, t1_date, daily_t
-            )
-
-            if enriched.empty:
-                print(f"  竞价因子提取后无有效数据")
-                continue
-
-            # ── Step 5: T+1 晋级判定 ──
-            t1_limit = fetcher.get_limit_list(t1_date)
-            enriched = reporter.judge_promotion(enriched, t1_limit)
-
-            # 剔除 Premium<=0 + 分箱
-            enriched = reporter.clean_and_bin(enriched)
-
-            if not enriched.empty:
-                enriched["T_date"] = t_date
-                enriched["T1_date"] = t1_date
-                all_results.append(enriched)
-                valid = len(enriched)
-                promoted = enriched["Promoted"].sum()
-                print(f"  [OK] 有效样本: {valid} | 晋级: {int(promoted)}")
-
-        except Exception as e:
-            print(f"  [ERROR] {t_date} 处理异常: {e}")
-            import traceback
-            traceback.print_exc()
+        if pool.empty:
+            print(f"  首板池为空 (涨停{len(limit_df)}只, 过滤后0只)")
             continue
 
-        # 清理过期缓存（只保留最近2天）
-        if len(prev_limit_cache) > 3:
-            oldest = sorted(prev_limit_cache.keys())[:-3]
-            for k in oldest:
-                del prev_limit_cache[k]
+        # 步骤3: 形态打标
+        pool = tagger.tag_all(pool)
+        total_pool += len(pool)
+        print(f"  首板池: {len(pool)} 只 | "
+              f"Strong={len(pool[pool['Board_Type']=='Strong'])}, "
+              f"Normal={len(pool[pool['Board_Type']=='Normal'])}, "
+              f"Weak={len(pool[pool['Board_Type']=='Weak'])}")
 
-    # ── 汇总输出 ──
-    if all_results:
-        final_df = pd.concat(all_results, ignore_index=True)
+        # 步骤4: 掘金竞价因子提取
+        enriched = analyzer.extract_auction_factors(pool, t_date, t1_date)
+        if enriched.empty:
+            print(f"  因子提取失败, 跳过")
+            continue
 
-        # 保存中间数据
-        os.makedirs("data", exist_ok=True)
-        os.makedirs("output", exist_ok=True)
-        final_df.to_csv("data/eda_full_results.csv", index=False, encoding="utf-8-sig")
-        print(f"\n[保存] 全量数据已保存至 data/eda_full_results.csv ({len(final_df)} 行)")
+        # 步骤5: T+1 晋级判定
+        t1_limit = fetcher.get_limit_list(t1_date)
+        enriched = reporter.judge_promotion(enriched, t1_limit)
 
-        # 终极报告
-        p1, p2 = reporter.print_report(final_df)
+        total_enriched += len(enriched)
+        all_results.append(enriched)
 
-        # 保存透视表
-        if p1 is not None:
-            p1.to_csv("output/pivot_small_cap.csv", encoding="utf-8-sig")
-        if p2 is not None:
-            p2.to_csv("output/pivot_large_cap.csv", encoding="utf-8-sig")
-        print("[保存] 透视表已保存至 output/ 目录")
-    else:
-        print("\n[结果] 全区间无有效数据，请检查过滤条件或 API 连接。")
+    # ── 汇总 ──
+    if not all_results:
+        print("\n[ERROR] 无有效数据, 退出")
+        return
 
-    print("\n" + "=" * 70)
-    print("  EDA 分析完成！")
-    print("=" * 70)
+    all_data = pd.concat(all_results, ignore_index=True)
+    print(f"\n{'='*70}")
+    print(f"  数据汇总: 首板池 {total_pool} -> 有效因子 {total_enriched}")
+    print(f"{'='*70}")
+
+    # 保存原始结果
+    os.makedirs("data", exist_ok=True)
+    os.makedirs("output", exist_ok=True)
+    all_data.to_csv("data/eda_v3_results.csv", index=False, encoding="utf-8-sig")
+    print(f"  原始数据已保存: data/eda_v3_results.csv")
+
+    # 步骤6: 分箱 + 报告
+    cleaned = reporter.clean_and_bin(all_data)
+    if cleaned.empty:
+        print("\n[WARN] 清洗后无有效样本 (可能全部被剔除)")
+        # 也输出未过滤的统计
+        print(f"\n  原始 Premium 分布:")
+        print(f"    > 0: {(all_data['Premium'] > 0).sum()}")
+        print(f"    >= 9.9%: {(all_data['Premium'] >= 0.099).sum()}")
+        ar = all_data["Auction_Ratio"].dropna()
+        print(f"    Auction_Ratio 非空: {len(ar)}")
+        return
+
+    print(f"  清洗后有效样本: {len(cleaned)}")
+
+    # 透视表输出
+    p1, p2 = reporter.print_report(cleaned)
+
+    # 保存透视表
+    if p1 is not None:
+        p1.to_csv("output/pivot_small_cap.csv")
+    if p2 is not None:
+        p2.to_csv("output/pivot_large_cap.csv")
+
+    print(f"\n  输出文件: output/pivot_small_cap.csv, output/pivot_large_cap.csv")
+    print(f"  完成!")
 
 
 if __name__ == "__main__":
