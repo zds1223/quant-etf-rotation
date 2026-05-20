@@ -1,9 +1,9 @@
 """
 ╔══════════════════════════════════════════════════════════════════╗
-║     🎯 早盘狙击手 morning_sniper.py — V2 双轨决策树            ║
+║     🎯 早盘狙击手 morning_sniper.py — V3 纯血10CM安全版        ║
 ║  运行时机: 次日早晨 09:29 启动                                  ║
-║  补丁3: Weak/Strong 分离决策树                                  ║
-║         + 动态涨停价(从CSV读取) + 北交所已在雷达端排除          ║
+║  双轨决策树: Weak/Strong 分离裁决                               ║
+║  涨停价: 统一 ×1.095 (纯10CM主板)                               ║
 ╚══════════════════════════════════════════════════════════════════╝
 
 决策树:
@@ -100,7 +100,7 @@ def classify_strong(premium: float, ar: float) -> tuple:
     return ("❌ AR<4%量能不足", False)
 
 
-def print_kill_signal(code, name, price, premium, ar, rating, board_type, board_label):
+def print_kill_signal(code, name, price, premium, ar, rating, board_type):
     """打印决杀信号"""
     prem_pct = premium * 100
     ar_pct = ar * 100
@@ -120,7 +120,7 @@ def print_kill_signal(code, name, price, premium, ar, rating, board_type, board_
     print(f"  ╔{'═'*66}╗")
     print(f"  ║  🚨  决杀信号触发！                                            ║")
     print(f"  ╠{'═'*66}╣")
-    print(f"  ║  股票: {code} {name:<8} [{board_label}] [{board_type}]          ║")
+    print(f"  ║  股票: {code} {name:<8} [10CM主板] [{board_type}]              ║")
     print(f"  ║  买入价(09:31): {price:>10.2f} 元                                ║")
     print(f"  ║  溢价率: {prem_pct:>+7.2f}%    爆量比: {ar_pct:>6.2f}%                   ║")
     print(f"  ║  评级: {rating:<30}                    ║")
@@ -138,7 +138,7 @@ def print_reject(code, name, board_type, reason):
 def main():
     print()
     print(f"{CYAN}╔{'═'*68}╗{RESET}")
-    print(f"{CYAN}║{BOLD}  🎯 早盘狙击手 V2 — Weak/Strong 双轨决策树                    {RESET}{CYAN}║{RESET}")
+    print(f"{CYAN}║{BOLD}  🎯 早盘狙击手 V3 — 纯血10CM + Weak/Strong双轨                {RESET}{CYAN}║{RESET}")
     print(f"{CYAN}╚{'═'*68}╝{RESET}")
 
     cfg = load_config()
@@ -162,9 +162,8 @@ def main():
     for i, (_, row) in enumerate(pool.iterrows()):
         name = str(row.get("name", ""))[:6]
         bt = row.get("Board_Type", "?")
-        bl = row.get("Board_Label", "?")
         lup = row.get("Limit_Up_Price", 0)
-        print(f"      {i+1}. {row['gm_symbol']} {name} [{bt}] [{bl}] "
+        print(f"      {i+1}. {row['gm_symbol']} {name} [{bt}] "
               f"T_close={row['T_close']:.2f} 涨停价={lup:.2f}")
 
     # ─── 掘金 ───
@@ -215,7 +214,6 @@ def main():
         t_vol = float(row["T_vol"])
         limit_up = float(row.get("Limit_Up_Price", t_close * 1.095))
         board_type = str(row.get("Board_Type", "Weak"))
-        board_label = str(row.get("Board_Label", "主板"))
 
         try:
             bar_df = history(
@@ -276,14 +274,13 @@ def main():
                 "ar": ar,
                 "rating": rating,
                 "board_type": board_type,
-                "board_label": board_label,
                 "bar_open": bar_open,
                 "bar_close": bar_close,
                 "bar_vol": bar_vol,
             })
 
             print_kill_signal(ts_code, name, buy_price, premium, ar,
-                              rating, board_type, board_label)
+                              rating, board_type)
             time.sleep(0.15)
 
         except Exception as e:
@@ -297,9 +294,9 @@ def main():
     else:
         print(f"  {GREEN}{BOLD}📊 决杀信号: {len(signals)} 只{RESET}")
         print()
-        print(f"  {'#':<4} {'代码':<12} {'名称':<8} {'形态':<7} {'板块':<10} "
+        print(f"  {'#':<4} {'代码':<12} {'名称':<8} {'形态':<7} "
               f"{'买入价':>8} {'溢价%':>8} {'AR%':>6} {'评级':<18}")
-        print(f"  {'─' * 90}")
+        print(f"  {'─' * 78}")
 
         for i, s in enumerate(signals):
             if "最优" in s["rating"]:
@@ -311,7 +308,7 @@ def main():
             else:
                 color = YELLOW
             print(f"  {i+1:<4} {s['ts_code']:<12} {s['name']:<8} "
-                  f"{s['board_type']:<7} {s['board_label']:<10} "
+                  f"{s['board_type']:<7} "
                   f"{s['buy_price']:>8.2f} {s['premium']*100:>+7.2f}% "
                   f"{s['ar']*100:>5.2f}% {color}{s['rating']}{RESET}")
 
