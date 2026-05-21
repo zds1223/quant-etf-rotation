@@ -1,0 +1,18 @@
+type: <class 'list'>
+item type: <class 'gm.utils.DictLikeObject'>
+keys: ['symbol', 'open', 'high', 'low', 'price', 'quotes', 'cum_volume', 'cum_amount', 'last_amount', 'last_volume', 'trade_type', 'created_at', 'cum_position', 'flag', 'iopv']
+  symbol = SHSE.603090
+  open = 72.0
+  high = 76.18
+  low = 71.91
+  price = 74.54
+  quotes = [{'bid_p': 74.52, 'bid_v': 1000, 'ask_p': 74.54, 'ask_v': 200}, {'bid_p': 74.51, 'bid_v': 2800, 'ask_p': 74.55, 'ask_v': 900}, {'bid_p': 74.5, 'bid_v': 200, 'ask_p': 74.58, 'ask_v': 4000}, {'bid_p': 74.44, 'bid_v': 400, 'ask_p': 74.6, 'ask_v': 600}, {'bid_p': 74.43, 'bid_v': 300, 'ask_p': 74.61, 'ask_v': 200}]
+  cum_volume = 4181400
+  cum_amount = 308521541.0
+  last_amount = 14909.0
+  last_volume = 200
+  trade_type = 7
+  created_at = 2026-05-21 09:44:58.177000+08:00
+  cum_position = 0
+  flag = 0
+  iopv = 0.0
